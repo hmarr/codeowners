@@ -331,5 +331,14 @@
          "vllm/v1/worker/^cpu": true,
          "vllm/v1/worker/cpu": false
       }
+   },
+   {
+      "name": "root slash pattern matches nothing",
+      "pattern": "/",
+      "paths": {
+         "foo": false,
+         "foo/bar": false,
+         "a/b/c.go": false
+      }
    }
 ]

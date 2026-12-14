@@ -66,7 +66,11 @@ func main() {
 
 		err = filepath.WalkDir(startPath, func(path string, d os.DirEntry, err error) error {
 			if path == ".git" {
-				return filepath.SkipDir
+				if d != nil && d.IsDir() {
+					return filepath.SkipDir
+				}
+				// SkipDir on a file would also skip the remaining siblings.
+				return nil
 			}
 
 			// Only show code owners for files, not directories

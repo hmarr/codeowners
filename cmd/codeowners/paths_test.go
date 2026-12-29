@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,10 +17,20 @@ func TestRepositoryPaths(t *testing.T) {
 	out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput()
 	require.NoError(t, err, "%s", out)
 
-	root := t.TempDir()
+	t.Run("plain", func(t *testing.T) {
+		testRepositoryPaths(t, binary, t.TempDir())
+	})
+	if runtime.GOOS != "windows" {
+		t.Run("newline", func(t *testing.T) {
+			testRepositoryPaths(t, binary, filepath.Join(t.TempDir(), "tree\nname"))
+		})
+	}
+}
+
+func testRepositoryPaths(t *testing.T, binary, root string) {
 	t.Setenv("GIT_DIR", filepath.Join(root, ".git"))
 	t.Setenv("GIT_WORK_TREE", root)
-	out, err = exec.Command("git", "init", "-q", root).CombinedOutput()
+	out, err := exec.Command("git", "init", "-q", root).CombinedOutput()
 	require.NoError(t, err, "%s", out)
 
 	src := filepath.Join(root, "src")
@@ -32,18 +43,20 @@ func TestRepositoryPaths(t *testing.T) {
 
 	for _, test := range []struct {
 		name  string
+		dir   string
 		args  []string
 		path  string
 		owner string
 	}{
-		{"relative", []string{"file.go"}, "file.go", "@src"},
-		{"absolute", []string{file}, file, "@src"},
-		{"parent", []string{"../file.go"}, "../file.go", "@root"},
-		{"walk", nil, "file.go", "@src"},
+		{"root", root, []string{"file.go"}, "file.go", "@root"},
+		{"relative", src, []string{"file.go"}, "file.go", "@src"},
+		{"absolute", src, []string{file}, file, "@src"},
+		{"parent", src, []string{"../file.go"}, "../file.go", "@root"},
+		{"walk", src, nil, "file.go", "@src"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cmd := exec.Command(binary, test.args...)
-			cmd.Dir = src
+			cmd.Dir = test.dir
 			out, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", out)
 			assert.Equal(t, fmt.Sprintf("%-70s  %s\n", test.path, test.owner), string(out))

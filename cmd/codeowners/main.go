@@ -89,16 +89,28 @@ type matchFunc func(string) (*codeowners.Rule, error)
 
 // Match from the worktree root without changing the paths printed by the CLI.
 func repositoryMatcher(ruleset codeowners.Ruleset) matchFunc {
-	out, err := exec.Command("git", "rev-parse", "--show-toplevel", "--show-prefix").Output()
+	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		return ruleset.Match
 	}
-	root, prefix, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
-	root = filepath.FromSlash(root)
+	// Git prints paths literally, so a newline cannot separate two paths.
+	root := filepath.FromSlash(strings.TrimSuffix(string(out), "\n"))
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ruleset.Match
+	}
+	cwd, err = filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return ruleset.Match
+	}
+	prefix, err := filepath.Rel(root, cwd)
+	if err != nil {
+		return ruleset.Match
+	}
 
 	return func(path string) (*codeowners.Rule, error) {
 		if !filepath.IsAbs(path) {
-			if prefix != "" {
+			if prefix != "." {
 				path = filepath.Join(prefix, path)
 			}
 			return ruleset.Match(path)

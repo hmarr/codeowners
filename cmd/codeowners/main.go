@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -54,10 +55,11 @@ func main() {
 	out := bufio.NewWriter(os.Stdout)
 	defer out.Flush()
 
+	match := repositoryMatcher(ruleset)
 	for _, startPath := range paths {
 		// godirwalk only accepts directories, so we need to handle files separately
 		if !isDir(startPath) {
-			if err := printFileOwners(out, ruleset, startPath, ownerFilters, showUnowned); err != nil {
+			if err := printFileOwners(out, match, startPath, ownerFilters, showUnowned); err != nil {
 				fmt.Fprintf(os.Stderr, "error: %v", err)
 				os.Exit(1)
 			}
@@ -71,7 +73,7 @@ func main() {
 
 			// Only show code owners for files, not directories
 			if !d.IsDir() {
-				return printFileOwners(out, ruleset, path, ownerFilters, showUnowned)
+				return printFileOwners(out, match, path, ownerFilters, showUnowned)
 			}
 			return nil
 		})
@@ -83,8 +85,53 @@ func main() {
 	}
 }
 
-func printFileOwners(out io.Writer, ruleset codeowners.Ruleset, path string, ownerFilters []string, showUnowned bool) error {
-	rule, err := ruleset.Match(path)
+type matchFunc func(string) (*codeowners.Rule, error)
+
+// Match from the worktree root without changing the paths printed by the CLI.
+func repositoryMatcher(ruleset codeowners.Ruleset) matchFunc {
+	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return ruleset.Match
+	}
+	// Git prints paths literally, so a newline cannot separate two paths.
+	root := filepath.FromSlash(strings.TrimSuffix(string(out), "\n"))
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ruleset.Match
+	}
+	cwd, err = filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return ruleset.Match
+	}
+	prefix, err := filepath.Rel(root, cwd)
+	if err != nil {
+		return ruleset.Match
+	}
+
+	return func(path string) (*codeowners.Rule, error) {
+		if !filepath.IsAbs(path) {
+			if prefix != "." {
+				path = filepath.Join(prefix, path)
+			}
+			return ruleset.Match(path)
+		}
+
+		// Git reports the physical root. Resolve aliases such as /tmp on macOS,
+		// but keep a symlink's own name when looking up its owners.
+		if !strings.HasPrefix(path, root+string(filepath.Separator)) {
+			if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+				path = filepath.Join(dir, filepath.Base(path))
+			}
+		}
+		if rel, err := filepath.Rel(root, path); err == nil {
+			path = rel
+		}
+		return ruleset.Match(path)
+	}
+}
+
+func printFileOwners(out io.Writer, match matchFunc, path string, ownerFilters []string, showUnowned bool) error {
+	rule, err := match(path)
 	if err != nil {
 		return err
 	}
